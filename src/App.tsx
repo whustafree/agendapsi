@@ -7,6 +7,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Onboarding from './pages/Onboarding';
 import Legal from './pages/Legal';
+import PublicBooking from './pages/PublicBooking';
+import CancelAppointment from './pages/CancelAppointment';
 
 function ProtectedRoute({
   role,
@@ -92,6 +94,8 @@ export function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route path="/cancelar/:token" element={<CancelAppointment />} />
+      <Route path="/:slug" element={<PublicBooking />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   );
