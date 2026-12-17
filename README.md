@@ -76,6 +76,8 @@ docs/
 
 Sigue [`docs/SETUP.md`](./docs/SETUP.md): Supabase (migraciones + secrets + deploy de Edge Functions), cron de recordatorios, Resend, Google Cloud OAuth y Vercel (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`).
 
+Para retomar el trabajo en otro computador (clonar, desplegar en Vercel y checklist de producción), revisa [`docs/PENDIENTES.md`](./docs/PENDIENTES.md).
+
 ## Decisiones del MVP / limitaciones conocidas
 
 - La UI de Horarios edita una ventana por día de la semana (el modelo, RLS y la RPC `replace_availability` soportan varias ventanas; se puede ampliar la UI).
