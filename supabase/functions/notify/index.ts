@@ -48,6 +48,32 @@ function formatCLP(value: number): string {
   return new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(value);
 }
 
+
+async function authenticate(req: Request): Promise<{ service: boolean; userId: string | null }> {
+  const header = req.headers.get('Authorization') ?? '';
+  const token = header.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return { service: false, userId: null };
+  if (token === SERVICE_ROLE) return { service: true, userId: null };
+  try {
+    const client = createClient(SUPABASE_URL, token, { auth: { persistSession: false } });
+    const { data } = await client.auth.getUser(token);
+    if (data.user) return { service: false, userId: data.user.id };
+  } catch {
+    // token inválido
+  }
+  return { service: false, userId: null };
+}
+
+async function claimNotification(dedupeKey: string): Promise<boolean> {
+  const { error } = await admin.from('notification_log').insert({ dedupe_key: dedupeKey });
+  if (error) {
+    if (error.code === '23505') return false;
+    console.error('notification_log error', error);
+    return false;
+  }
+  return true;
+}
+
 async function sendEmail(to: string, subject: string, html: string) {
   if (!RESEND_API_KEY) {
     console.log('RESEND_API_KEY no configurada; correo omitido:', subject, '->', to);
@@ -91,6 +117,7 @@ async function loadAppointment(appointmentId: string) {
 
 async function handleBookingCreated(appointmentId: string) {
   const { appointment, profile } = await loadAppointment(appointmentId);
+  if (!(await claimNotification(`booking_created:${appointment.id}`))) return;
   const dateText = formatDate(appointment.starts_at);
   const cancelUrl = `${APP_URL}/cancelar/${appointment.cancel_token}`;
 
@@ -135,6 +162,7 @@ async function handleBookingCreated(appointmentId: string) {
 
 async function handleBookingCancelled(appointmentId: string) {
   const { appointment, profile } = await loadAppointment(appointmentId);
+  if (!(await claimNotification(`booking_cancelled:${appointment.id}`))) return;
   const dateText = formatDate(appointment.starts_at);
   await sendEmail(
     profile.email,
@@ -156,6 +184,7 @@ async function handleBookingCancelled(appointmentId: string) {
 
 async function handleBookingRescheduled(appointmentId: string) {
   const { appointment, profile } = await loadAppointment(appointmentId);
+  if (!(await claimNotification(`booking_rescheduled:${appointment.id}:${appointment.starts_at}`))) return;
   const dateText = formatDate(appointment.starts_at);
   await sendEmail(
     appointment.patient_email,
@@ -178,6 +207,8 @@ async function handleBookingRescheduled(appointmentId: string) {
 async function handleReminder(appointmentId: string) {
   const { appointment, profile } = await loadAppointment(appointmentId);
   if (appointment.status !== 'confirmed' || appointment.reminder_sent_at) return;
+  const startsMs = new Date(appointment.starts_at).getTime();
+  if (startsMs <= Date.now() || startsMs > Date.now() + 25 * 60 * 60 * 1000) return;
   const dateText = formatDate(appointment.starts_at);
   await sendEmail(
     appointment.patient_email,
@@ -214,12 +245,33 @@ async function handleTrialEnding(profileId: string) {
   await sendEmail(profile.email, 'Tu prueba de AgendaPsi está por terminar', layout('Tu prueba está por terminar', body));
 }
 
+async function handleSubscriptionEnding(profileId: string) {
+  const { data: profile } = await admin.from('profiles').select('*').eq('id', profileId).maybeSingle();
+  if (!profile) throw new Error('Perfil no encontrado.');
+  const body = [
+    `<p style="margin:0 0 12px;font-size:15px;line-height:1.6;">Tu suscripción de AgendaPsi está por vencer.</p>`,
+    `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Para que tu página siga recibiendo reservas sin interrupciones, renueva por transferencia desde <a href="${escapeHtml(APP_URL)}/app/suscripcion" style="color:#1f6f64;">tu página de Suscripción</a>.</p>`,
+  ].join('');
+  await sendEmail(profile.email, 'Tu suscripción de AgendaPsi está por vencer', layout('Tu suscripción está por vencer', body));
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
   if (req.method !== 'POST') return json({ error: 'Método no permitido' }, 405);
   try {
+    const caller = await authenticate(req);
     const body = await req.json();
     const type = body?.type as string;
+
+    const serviceOnly = ['reminder', 'trial_ending', 'subscription_ending', 'transfer_reported'];
+    if (serviceOnly.includes(type) && !caller.service) {
+      return json({ error: 'No autorizado' }, 401);
+    }
+    const publicBookingTypes = ['booking_created', 'booking_cancelled', 'booking_rescheduled'];
+    if (!caller.service && !caller.userId && !publicBookingTypes.includes(type)) {
+      return json({ error: 'No autorizado' }, 401);
+    }
+
     switch (type) {
       case 'booking_created':
         await handleBookingCreated(String(body.appointmentId));
@@ -238,6 +290,9 @@ Deno.serve(async (req) => {
         break;
       case 'trial_ending':
         await handleTrialEnding(String(body.profileId));
+        break;
+      case 'subscription_ending':
+        await handleSubscriptionEnding(String(body.profileId));
         break;
       default:
         return json({ error: 'Tipo de notificación desconocido.' }, 400);

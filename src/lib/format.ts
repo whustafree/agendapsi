@@ -21,6 +21,10 @@ const MONTHS = [
 ];
 const MONTHS_SHORT = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
+function currentYearInSantiago(): number {
+  return Number(formatInTimeZone(new Date(), TIME_ZONE, 'yyyy'));
+}
+
 export function formatCLP(value: number): string {
   return new Intl.NumberFormat('es-CL', {
     style: 'currency',
@@ -45,13 +49,13 @@ export function formatLongDate(iso: string): string {
   const key = toDateKey(iso);
   const [y, m, d] = key.split('-').map(Number);
   const wd = weekdayOfDate(key);
-  return `${WEEKDAYS[wd]} ${d} de ${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ` de ${y}` : ''}`;
+  return `${WEEKDAYS[wd]} ${d} de ${MONTHS[m - 1]}${y !== currentYearInSantiago() ? ` de ${y}` : ''}`;
 }
 
 export function formatDateKeyLong(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const wd = weekdayOfDate(dateKey);
-  return `${WEEKDAYS[wd]} ${d} de ${MONTHS[m - 1]}${y !== new Date().getFullYear() ? ` de ${y}` : ''}`;
+  return `${WEEKDAYS[wd]} ${d} de ${MONTHS[m - 1]}${y !== currentYearInSantiago() ? ` de ${y}` : ''}`;
 }
 
 export function formatDateKeyShort(dateKey: string): string {

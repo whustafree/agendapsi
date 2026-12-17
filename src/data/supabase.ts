@@ -1,7 +1,8 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import { slotMatchesAvailability } from '../domain/slots';
+import { slotMatchesAvailability, rangesOverlap } from '../domain/slots';
 import { validateBookingRequest } from '../domain/booking';
 import { normalizeSlug, isValidSlug } from '../domain/slug';
+import { withTimeout } from '../lib/timeout';
 import { extendPaidUntil } from '../domain/subscription';
 import { validateAvailabilityRules, validateServiceInput, validateTimeOffRange } from '../domain/availability';
 import type { AvailabilityRule, BookingInput, BusyInterval, ServiceInput, StoredPlanStatus, TimeOffInput } from '../domain/types';
@@ -155,7 +156,8 @@ function throwRpcError(error: { message?: string } | null): never {
     throw new BookingValidationError(message.split('VALIDATION:')[1].trim());
   }
   if (message.includes('PERMISSION:')) throw new PermissionError(message.split('PERMISSION:')[1].trim());
-  throw new BookingValidationError(message);
+  console.error('Supabase RPC error', message);
+  throw new BookingValidationError('No se pudo completar la operación. Intenta nuevamente.');
 }
 
 export function createSupabaseSource(url: string, anonKey: string): DataSource {
@@ -177,6 +179,32 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     } catch {
       // El correo es best-effort; la reserva ya quedó guardada.
     }
+  }
+
+  async function fetchGoogleBusy(
+    profileId: string,
+    fromISO: string,
+    toISO: string,
+  ): Promise<BusyInterval[] | null> {
+    const request = (async () => {
+      const res = await fetch(`${url}/functions/v1/google-calendar`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+        },
+        body: JSON.stringify({ action: 'freebusy', profileId, from: fromISO, to: toISO }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return ((data?.busy ?? []) as any[]).map((item) => ({
+        startsAt: item.startsAt ?? item.start,
+        endsAt: item.endsAt ?? item.end,
+        source: 'google' as const,
+      }));
+    })().catch(() => null);
+    return withTimeout<BusyInterval[] | null>(request, 2000, null);
   }
 
   const auth: AuthApi = {
@@ -327,17 +355,12 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     },
 
     async replaceAvailability(profileId, rules) {
+      void profileId;
       const validation = validateAvailabilityRules(rules);
       if (!validation.ok) throw new BookingValidationError(validation.errors);
-      const { error: delErr } = await supabase.from('availability_rules').delete().eq('profile_id', profileId);
-      if (delErr) throw new PermissionError();
-      if (rules.length === 0) return [];
-      const { data, error } = await supabase
-        .from('availability_rules')
-        .insert(rules.map((r) => ({ profile_id: profileId, weekday: r.weekday, start_time: r.start, end_time: r.end })))
-        .select('*');
-      if (error) throw new PermissionError();
-      return (data ?? []).map(mapRule);
+      const { data, error } = await supabase.rpc('replace_availability', { p_rules: rules });
+      if (error) throwRpcError(error);
+      return ((data ?? []) as any[]).map(mapRule);
     },
 
     async listTimeOff(profileId: string): Promise<TimeOff[]> {
@@ -382,21 +405,31 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
       for (const row of (data ?? []) as any[]) {
         busy.push({ startsAt: row.starts_at, endsAt: row.ends_at, source: row.source });
       }
-      try {
-        const { data: g } = await supabase.functions.invoke('google-calendar', {
-          body: { action: 'freebusy', profileId, from: fromISO, to: toISO },
-        });
-        const items = (g as any)?.busy ?? [];
-        for (const item of items) {
-          busy.push({ startsAt: item.startsAt ?? item.start, endsAt: item.endsAt ?? item.end, source: 'google' });
-        }
-      } catch {
-        // Si Google no responde, los cupos según AgendaPsi siguen disponibles.
-      }
+      const googleBusy = await fetchGoogleBusy(profileId, fromISO, toISO);
+      if (googleBusy) busy.push(...googleBusy);
+      // Si Google no responde o se agota el timeout (2 s), los cupos según AgendaPsi siguen disponibles.
       return busy;
     },
 
     async bookAppointment(input: BookingInput): Promise<Appointment> {
+      // Re-chequeo best-effort de Google Calendar justo antes de confirmar (timeout 2 s; si falla, continúa).
+      const startsMs = new Date(input.startsAt).getTime();
+      if (Number.isFinite(startsMs)) {
+        const { data: pub } = await supabase.from('public_profiles').select('id').eq('slug', input.slug).maybeSingle();
+        if (pub?.id) {
+          const { data: svc } = await supabase.from('services').select('duration_min').eq('id', input.serviceId).maybeSingle();
+          if (svc?.duration_min) {
+            const endsAt = new Date(startsMs + svc.duration_min * 60_000).toISOString();
+            const gBusy = await fetchGoogleBusy(pub.id, new Date(startsMs).toISOString(), endsAt);
+            if (
+              gBusy &&
+              gBusy.some((b) => rangesOverlap(new Date(startsMs).toISOString(), endsAt, b.startsAt, b.endsAt))
+            ) {
+              throw new SlotTakenError();
+            }
+          }
+        }
+      }
       const { data, error } = await supabase.rpc('book_appointment', {
         p_slug: input.slug,
         p_service_id: input.serviceId,
@@ -452,14 +485,10 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     },
 
     async reportTransfer(profileId: string, note: string): Promise<Profile> {
-      const { data, error } = await supabase
-        .from('profiles')
-        .update({ transfer_reported_at: new Date().toISOString(), transfer_note: note.trim().slice(0, 500) })
-        .eq('id', profileId)
-        .select('*')
-        .single();
-      if (error || !data) throw new PermissionError();
-      await notify({ type: 'transfer_reported', profileId });
+      void profileId;
+      // RPC security definer: permite avisar la transferencia incluso cuando la cuenta está en past_due (solo lectura).
+      const { data, error } = await supabase.rpc('report_transfer', { p_note: note });
+      if (error || !data) throw new PermissionError('No se pudo enviar el aviso de transferencia.');
       return mapProfile(data);
     },
 
@@ -517,7 +546,11 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     },
 
     async getCalendarConnection(profileId: string): Promise<CalendarConnection> {
-      const { data } = await supabase.from('calendar_connections').select('*').eq('profile_id', profileId).maybeSingle();
+      const { data } = await supabase
+        .from('calendar_connections')
+        .select('profile_id, connected, calendar_id, email, connected_at, last_sync_at')
+        .eq('profile_id', profileId)
+        .maybeSingle();
       if (!data) return { profileId, connected: false, calendarId: 'primary' };
       return {
         profileId,
@@ -543,11 +576,10 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     },
 
     async disconnectGoogleCalendar(profileId: string): Promise<CalendarConnection> {
-      const { error } = await supabase
-        .from('calendar_connections')
-        .update({ connected: false, access_token: null, refresh_token: null, email: null })
-        .eq('profile_id', profileId);
-      if (error) throw new PermissionError();
+      const { error } = await supabase.functions.invoke('google-calendar', {
+        body: { action: 'disconnect', profileId },
+      });
+      if (error) throw new PermissionError('No se pudo desconectar Google Calendar.');
       return { profileId, connected: false, calendarId: 'primary' };
     },
 
@@ -561,21 +593,11 @@ export function createSupabaseSource(url: string, anonKey: string): DataSource {
     },
 
     async retrySyncJobs(profileId: string): Promise<SyncJob[]> {
-      const { data: pending } = await supabase
-        .from('calendar_sync_jobs')
-        .select('*')
-        .eq('profile_id', profileId)
-        .is('done_at', null);
-      for (const job of pending ?? []) {
-        await supabase
-          .from('calendar_sync_jobs')
-          .update({ attempts: (job.attempts ?? 0) + 1, done_at: new Date().toISOString(), last_error: null })
-          .eq('id', job.id);
-      }
       try {
+        // La propia función procesa la cola, actualiza intentos/errores y marca done_at solo si tuvo éxito.
         await supabase.functions.invoke('google-calendar', { body: { action: 'process_outbox', profileId } });
       } catch {
-        // se reintentará en la próxima pasada
+        // se reintentará en la próxima pasada del cron
       }
       return source.listSyncJobs(profileId);
     },

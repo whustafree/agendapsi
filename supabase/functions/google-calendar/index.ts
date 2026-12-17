@@ -24,6 +24,47 @@ function json(body: unknown, status = 200) {
   });
 }
 
+const TOKEN_ENCRYPTION_KEY = Deno.env.get('TOKEN_ENCRYPTION_KEY') ?? GOOGLE_CLIENT_SECRET ?? 'agendapsi-dev-key';
+
+function b64urlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlDecode(value: string): Uint8Array {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function getTokenCryptoKey(): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(TOKEN_ENCRYPTION_KEY));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+async function encryptToken(plain: string | null | undefined): Promise<string | null> {
+  if (!plain) return null;
+  const key = await getTokenCryptoKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain)));
+  return `v1.${b64urlEncode(iv)}.${b64urlEncode(cipher)}`;
+}
+
+async function decryptToken(stored: string | null | undefined): Promise<string | null> {
+  if (!stored) return null;
+  if (!stored.startsWith('v1.')) return stored; // compatibilidad con tokens antiguos en texto plano
+  const parts = stored.split('.');
+  if (parts.length !== 3) return null;
+  const key = await getTokenCryptoKey();
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64urlDecode(parts[1]) },
+    key,
+    b64urlDecode(parts[2]),
+  );
+  return new TextDecoder().decode(plain);
+}
+
 async function hmac(value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
@@ -69,17 +110,20 @@ async function getAccessToken(profileId: string): Promise<string | null> {
   const { data: conn } = await admin.from('calendar_connections').select('*').eq('profile_id', profileId).maybeSingle();
   if (!conn?.connected) return null;
   const expiresMs = conn.token_expires_at ? new Date(conn.token_expires_at).getTime() : 0;
-  if (conn.access_token && expiresMs > Date.now() + 60_000) return conn.access_token;
-  if (!conn.refresh_token) return null;
+  const currentAccess = await decryptToken(conn.access_token);
+  if (currentAccess && expiresMs > Date.now() + 60_000) return currentAccess;
+  const refreshToken = await decryptToken(conn.refresh_token);
+  if (!refreshToken) return null;
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       client_id: GOOGLE_CLIENT_ID,
       client_secret: GOOGLE_CLIENT_SECRET,
-      refresh_token: conn.refresh_token,
+      refresh_token: refreshToken,
       grant_type: 'refresh_token',
     }),
+    signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
     console.error('Google refresh error', res.status, await res.text());
@@ -89,7 +133,11 @@ async function getAccessToken(profileId: string): Promise<string | null> {
   const expiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString();
   await admin
     .from('calendar_connections')
-    .update({ access_token: tokens.access_token, token_expires_at: expiresAt, last_sync_at: new Date().toISOString() })
+    .update({
+      access_token: await encryptToken(tokens.access_token),
+      token_expires_at: expiresAt,
+      last_sync_at: new Date().toISOString(),
+    })
     .eq('profile_id', profileId);
   return tokens.access_token;
 }
@@ -136,14 +184,16 @@ async function handleCallback(req: Request) {
   }
   const tokens = await tokenRes.json();
   const { data: profile } = await admin.from('profiles').select('email').eq('id', profileId).maybeSingle();
+  const { data: previous } = await admin.from('calendar_connections').select('refresh_token').eq('profile_id', profileId).maybeSingle();
+  const refreshPlain = tokens.refresh_token ?? (previous?.refresh_token ? await decryptToken(previous.refresh_token) : null);
   const expiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000).toISOString();
   const { error } = await admin.from('calendar_connections').upsert({
     profile_id: profileId,
     connected: true,
     calendar_id: 'primary',
     email: profile?.email ?? null,
-    access_token: tokens.access_token,
-    refresh_token: tokens.refresh_token ?? null,
+    access_token: await encryptToken(tokens.access_token),
+    refresh_token: await encryptToken(refreshPlain),
     token_expires_at: expiresAt,
     connected_at: new Date().toISOString(),
     last_sync_at: new Date().toISOString(),
@@ -160,14 +210,42 @@ async function handleFreebusy(body: any) {
   const from = body?.from as string;
   const to = body?.to as string;
   if (!profileId || !from || !to) return json({ busy: [] });
+
+  // Solo perfiles públicos con suscripción vigente y ventanas acotadas (máx. 45 días, alrededor de hoy)
+  const fromMs = new Date(from).getTime();
+  const toMs = new Date(to).getTime();
+  const now = Date.now();
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return json({ busy: [] });
+  if (toMs - fromMs > 45 * 24 * 60 * 60 * 1000) return json({ busy: [] });
+  if (fromMs < now - 35 * 24 * 60 * 60 * 1000 || toMs > now + 75 * 24 * 60 * 60 * 1000) return json({ busy: [] });
+
+  const { data: profile } = await admin
+    .from('profiles')
+    .select('id, role, onboarded, plan_status, trial_ends_at, subscription_paid_until')
+    .eq('id', profileId)
+    .maybeSingle();
+  if (!profile || profile.role !== 'psychologist' || !profile.onboarded) return json({ busy: [] });
+  const active =
+    profile.plan_status !== 'suspended' &&
+    ((profile.plan_status === 'trial' && new Date(profile.trial_ends_at).getTime() > now) ||
+      (profile.plan_status === 'active' && profile.subscription_paid_until && new Date(profile.subscription_paid_until).getTime() > now));
+  if (!active) return json({ busy: [] });
+
   const accessToken = await getAccessToken(profileId);
   if (!accessToken) return json({ busy: [] });
   const { data: conn } = await admin.from('calendar_connections').select('calendar_id').eq('profile_id', profileId).maybeSingle();
   const calendarId = encodeURIComponent(conn?.calendar_id || 'primary');
   const params = new URLSearchParams({ timeMin: from, timeMax: to, singleEvents: 'true', orderBy: 'startTime', timeZone: 'America/Santiago' });
-  const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch (error) {
+    console.error('Google freebusy timeout/error', error);
+    return json({ busy: [] });
+  }
   if (!res.ok) {
     console.error('Google freebusy error', res.status, await res.text());
     return json({ busy: [] });
@@ -200,6 +278,24 @@ async function googleEventPayload(appointment: any, profile: any) {
     reminders: { useDefault: false, overrides: [{ method: 'email', minutes: 1440 }] },
     transparency: 'opaque',
   };
+}
+
+async function handleDisconnect(req: Request, body: any) {
+  const user = await getUserFromRequest(req);
+  if (!user?.profileId) return json({ error: 'No autenticado' }, 401);
+  const profileId = (body?.profileId as string) || user.profileId;
+  if (!user.service && user.profileId !== profileId) return json({ error: 'No autorizado' }, 403);
+  const { error } = await admin
+    .from('calendar_connections')
+    .update({ connected: false, access_token: null, refresh_token: null, email: null, connected_at: null, last_sync_at: null })
+    .eq('profile_id', profileId);
+  if (error) return json({ error: 'No se pudo desconectar.' }, 500);
+  await admin
+    .from('calendar_sync_jobs')
+    .update({ done_at: new Date().toISOString(), last_error: 'Desconectado por el usuario' })
+    .eq('profile_id', profileId)
+    .is('done_at', null);
+  return json({ ok: true });
 }
 
 async function handleProcessOutbox(req: Request, body: any) {
@@ -243,7 +339,18 @@ async function handleProcessOutbox(req: Request, body: any) {
         }
       } else if (job.appointment_id) {
         const { data: appt } = await admin.from('appointments').select('*').eq('id', job.appointment_id).maybeSingle();
-        if (appt) {
+        if (appt && appt.status !== 'confirmed') {
+          // La cita ya no está confirmada (p.ej. se canceló antes de crear el evento): no crear/actualizar.
+          if (appt.google_event_id) {
+            const delRes = await fetch(
+              `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${encodeURIComponent(appt.google_event_id)}`,
+              { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` } },
+            );
+            if (!delRes.ok && delRes.status !== 404 && delRes.status !== 410) {
+              throw new Error(`Google delete ${delRes.status}`);
+            }
+          }
+        } else if (appt) {
           const payload = await googleEventPayload(appt, profile);
           if (job.action === 'create' || !appt.google_event_id) {
             const insRes = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events`, {
@@ -297,6 +404,7 @@ Deno.serve(async (req) => {
     const action = body?.action as string;
     if (action === 'connect') return await handleConnect(req);
     if (action === 'freebusy') return await handleFreebusy(body);
+    if (action === 'disconnect') return await handleDisconnect(req, body);
     if (action === 'process_outbox') return await handleProcessOutbox(req, body);
     return json({ error: 'Acción desconocida.' }, 400);
   } catch (error) {

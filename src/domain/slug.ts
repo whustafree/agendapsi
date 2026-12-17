@@ -19,7 +19,13 @@ export function isValidSlug(slug: string): boolean {
 
 export function uniqueSlug(base: string, taken: string[]): string {
   if (!taken.includes(base)) return base;
+  const MAX_LENGTH = 50;
   let i = 2;
-  while (taken.includes(`${base}-${i}`)) i++;
-  return `${base}-${i}`;
+  while (true) {
+    const suffix = `-${i}`;
+    const trimmedBase = base.slice(0, MAX_LENGTH - suffix.length).replace(/-+$/g, '');
+    const candidate = `${trimmedBase}${suffix}`;
+    if (!taken.includes(candidate)) return candidate;
+    i++;
+  }
 }

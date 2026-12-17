@@ -5,7 +5,7 @@ import { Avatar, Badge, Card, Spinner } from '../../components/ui';
 import { useApp } from '../../context/AppContext';
 import type { Appointment, Service } from '../../data/types';
 import { subscriptionState, trialDaysLeft } from '../../domain/subscription';
-import { formatCLP, formatDateTime, formatTime, initials } from '../../lib/format';
+import { formatCLP, formatDateTime, formatLongDate, formatTime, initials } from '../../lib/format';
 import { appointmentStatusLabel, appointmentStatusTone, subscriptionLabel, subscriptionTone } from '../../lib/labels';
 
 export default function Dashboard() {
@@ -76,7 +76,7 @@ export default function Dashboard() {
             ? 'Te queda 1 día de prueba'
             : `Te quedan ${daysLeft} días de prueba`
           : state === 'active'
-            ? `Activa hasta ${new Date(profile.subscriptionPaidUntil ?? '').toLocaleDateString('es-CL')}`
+            ? `Activa hasta ${formatLongDate(profile.subscriptionPaidUntil ?? new Date().toISOString())}`
             : 'Revisa tu suscripción',
     },
   ];

@@ -35,6 +35,7 @@ Deno.serve(async (req) => {
   const nowIso = now.toISOString();
   let remindersSent = 0;
   let trialsNotified = 0;
+  let subscriptionsNotified = 0;
   let outboxProfiles = 0;
 
   // 1) Recordatorios de citas confirmadas dentro de las próximas 24 horas
@@ -68,6 +69,23 @@ Deno.serve(async (req) => {
     }
   }
 
+  // 2b) Avisos de vencimiento de suscripciones activas (próximas 24 h)
+  const { data: activeSubs } = await admin
+    .from('profiles')
+    .select('id')
+    .eq('role', 'psychologist')
+    .eq('plan_status', 'active')
+    .is('paid_notice_sent_at', null)
+    .gt('subscription_paid_until', nowIso)
+    .lte('subscription_paid_until', in24h)
+    .limit(100);
+  for (const profile of activeSubs ?? []) {
+    if (await invokeFunction('notify', { type: 'subscription_ending', profileId: profile.id })) {
+      await admin.from('profiles').update({ paid_notice_sent_at: nowIso }).eq('id', profile.id);
+      subscriptionsNotified++;
+    }
+  }
+
   // 3) Procesar la cola de sincronización con Google Calendar de los perfiles con trabajos pendientes
   const { data: jobs } = await admin
     .from('calendar_sync_jobs')
@@ -80,5 +98,5 @@ Deno.serve(async (req) => {
     if (await invokeFunction('google-calendar', { action: 'process_outbox', profileId })) outboxProfiles++;
   }
 
-  return json({ ok: true, remindersSent, trialsNotified, outboxProfiles });
+  return json({ ok: true, remindersSent, trialsNotified, subscriptionsNotified, outboxProfiles });
 });

@@ -101,8 +101,10 @@ export default function Onboarding() {
     }
     setError('');
     setBusy(true);
+    const createdServiceIds: string[] = [];
     try {
       const normalized = normalizeSlug(slug);
+      // Primero guardamos el perfil pero sin publicarlo (onboarded=false) para no exponer una página incompleta.
       await source.updateProfile(profile!.id, {
         fullName,
         slug: normalized,
@@ -112,20 +114,31 @@ export default function Onboarding() {
         bio,
         photoUrl,
         paymentInstructions,
-        onboarded: true,
+        onboarded: false,
       });
       for (const svc of services) {
-        await source.createService(profile!.id, {
+        const created = await source.createService(profile!.id, {
           name: svc.name,
           durationMin: Number(svc.durationMin),
           priceClp: Number(svc.priceClp),
           active: true,
         });
+        createdServiceIds.push(created.id);
       }
       await source.replaceAvailability(profile!.id, rules);
+      // Recién cuando todo quedó creado publicamos la página.
+      await source.updateProfile(profile!.id, { onboarded: true });
       await refreshProfile();
       navigate('/app', { replace: true });
     } catch (e) {
+      // Limpiamos servicios parciales para que reintentar no duplique datos.
+      for (const id of createdServiceIds) {
+        try {
+          await source.deleteService(id);
+        } catch {
+          // best effort
+        }
+      }
       setError(e instanceof Error ? e.message : 'No se pudo guardar tu agenda.');
     } finally {
       setBusy(false);

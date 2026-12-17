@@ -5,6 +5,7 @@ import { Alert, Avatar, Badge, Button, Card, Field, Input, Modal, Spinner, Texta
 import { useApp } from '../../context/AppContext';
 import type { Appointment, AppointmentStatus, TimeOff } from '../../data/types';
 import { formatCLP, formatDateTime, formatLongDate, formatTime, TIME_ZONE } from '../../lib/format';
+import { isReadOnly, subscriptionState } from '../../domain/subscription';
 import { appointmentStatusLabel, appointmentStatusTone } from '../../lib/labels';
 
 function toIsoFromLocalInput(value: string): string {
@@ -49,6 +50,7 @@ export default function Agenda() {
 
   if (!profile) return null;
 
+  const readOnly = isReadOnly(subscriptionState(profile, new Date()));
   const now = Date.now();
   const upcoming = appointments
     .filter((a) => a.status === 'confirmed' && new Date(a.startsAt).getTime() >= now)
@@ -131,11 +133,19 @@ export default function Agenda() {
           <h1 className="text-3xl text-ink sm:text-4xl">Agenda</h1>
           <p className="mt-2 text-sm text-ink-soft">Gestiona tus citas, marca asistencia y bloquea horarios cuando lo necesites.</p>
         </div>
-        <Button type="button" variant="outline" onClick={openBlock}>
-          <CalendarOff className="h-4 w-4" /> Bloquear horario
-        </Button>
+        {!readOnly && (
+          <Button type="button" variant="outline" onClick={openBlock}>
+            <CalendarOff className="h-4 w-4" /> Bloquear horario
+          </Button>
+        )}
       </div>
 
+      {readOnly && (
+        <Alert tone="warning" className="mt-5">
+          Tu cuenta está en modo solo lectura. Puedes gestionar tus citas existentes (asistencia o cancelación), pero no
+          crear bloqueos ni reprogramar hasta activar tu suscripción.
+        </Alert>
+      )}
       {actionError && <Alert tone="error" className="mt-5">{actionError}</Alert>}
 
       <section className="mt-8">
@@ -181,9 +191,11 @@ export default function Agenda() {
                     <Button type="button" variant="outline" size="sm" onClick={() => void setStatus(appt, 'no_show')}>
                       No asistió
                     </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={() => openReschedule(appt)}>
-                      Reprogramar
-                    </Button>
+                    {!readOnly && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => openReschedule(appt)}>
+                        Reprogramar
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="ghost"
@@ -217,9 +229,11 @@ export default function Agenda() {
                     </p>
                   </div>
                 </div>
-                <Button type="button" variant="ghost" size="sm" aria-label="Eliminar bloqueo" className="text-red-600 hover:bg-red-50" onClick={() => void removeBlock(t.id)}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                {!readOnly && (
+                  <Button type="button" variant="ghost" size="sm" aria-label="Eliminar bloqueo" className="text-red-600 hover:bg-red-50" onClick={() => void removeBlock(t.id)}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
               </Card>
             ))}
           </div>

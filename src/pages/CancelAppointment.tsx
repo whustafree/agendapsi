@@ -80,7 +80,20 @@ export default function CancelAppointment() {
           </Card>
         )}
 
-        {!loading && appointment && !cancelled && (
+        {!loading && appointment && !cancelled && appointment.status !== 'confirmed' && (
+          <Card className="p-8 text-center">
+            <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-mist text-ink-soft">
+              <CalendarDays className="h-7 w-7" />
+            </span>
+            <h1 className="mt-4 text-2xl text-ink">Esta cita no se puede cancelar</h1>
+            <p className="mt-2 text-sm text-ink-soft">
+              La cita ya fue gestionada por el profesional. Si tienes dudas, contáctate directamente con él.
+            </p>
+            <Link to="/" className="mt-6 inline-block text-sm font-medium text-sage-700 hover:underline">Volver a AgendaPsi</Link>
+          </Card>
+        )}
+
+        {!loading && appointment && !cancelled && appointment.status === 'confirmed' && (
           <Card className="p-7 sm:p-8">
             <p className="text-xs font-semibold uppercase tracking-wider text-sage-600">Cancelación de hora</p>
             <h1 className="mt-2 text-3xl text-ink">¿Cancelar mi hora?</h1>

@@ -78,7 +78,9 @@ Sigue [`docs/SETUP.md`](./docs/SETUP.md): Supabase (migraciones + secrets + depl
 
 ## Decisiones del MVP / limitaciones conocidas
 
-- La UI de Horarios edita una ventana por día de la semana (el modelo y las RPC soportan varias ventanas; se puede ampliar la UI).
+- La UI de Horarios edita una ventana por día de la semana (el modelo, RLS y la RPC `replace_availability` soportan varias ventanas; se puede ampliar la UI).
+- En modo demo la conexión con Google Calendar y los correos se simulan localmente; en modo Supabase se usan Edge Functions, Resend y Google Calendar API (ver `docs/SETUP.md`).
+- El rate limiting de reservas es por correo/profesional; para alto tráfico conviene añadir throttling por IP/CAPTCHA en el borde.
 - Los feriados no se descuentan automáticamente; se bloquean fechas desde Agenda.
-- Los tokens OAuth de Google se guardan protegidos por RLS; para producción sensible conviene migrarlos a Supabase Vault o cifrado con clave de entorno.
+- Los tokens OAuth de Google se cifran con AES-GCM (`TOKEN_ENCRYPTION_KEY` en las Edge Functions) y nunca se exponen al cliente; las conexiones antiguas en texto plano se migran al refrescar el token o reconectar.
 - El cobro de la suscripción es manual (transferencia + activación admin); no hay pasarela de pago automática ni facturación electrónica.

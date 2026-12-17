@@ -39,4 +39,11 @@ describe('uniqueSlug', () => {
     expect(uniqueSlug('ana', ['ana'])).toBe('ana-2');
     expect(uniqueSlug('ana', ['ana', 'ana-2'])).toBe('ana-3');
   });
+  it('mantiene el largo máximo de 50 al agregar un sufijo', () => {
+    const base = 'a'.repeat(50);
+    const result = uniqueSlug(base, [base]);
+    expect(result.length).toBeLessThanOrEqual(50);
+    expect(result.endsWith('-2')).toBe(true);
+    expect(isValidSlug(result)).toBe(true);
+  });
 });

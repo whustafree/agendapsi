@@ -98,6 +98,23 @@ describe('panel: agenda', () => {
     expect(await screen.findByText('Cancelada')).toBeInTheDocument();
   });
 
+  it('en modo solo lectura oculta bloqueo y reprogramación pero permite gestionar citas existentes', async () => {
+    const source = makeSource();
+    const profile = (await source.getProfileBySlug('dra-ana-perez'))!;
+    await source.auth.signIn('admin@agendapsi.cl', 'admin1234');
+    await source.adminSetStatus(profile.id, 'suspended');
+    await source.auth.signOut();
+    await source.auth.signIn('ana@agendapsi.cl', 'demo1234');
+    renderAt('/app/agenda', source);
+
+    await screen.findByRole('heading', { name: /^agenda$/i });
+    expect(await screen.findByText(/camila rojas/i)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/solo lectura/i);
+    expect(screen.queryByRole('button', { name: /bloquear horario/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reprogramar/i })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /cancelar cita/i }).length).toBeGreaterThan(0);
+  });
+
   it('permite bloquear un horario y lo muestra en la lista', async () => {
     const user = userEvent.setup();
     const source = makeSource();

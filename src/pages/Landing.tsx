@@ -146,7 +146,7 @@ export default function Landing() {
               </div>
               <div className="card absolute -bottom-7 -left-4 z-20 flex items-center gap-3 px-4 py-3 sm:-left-10">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-sage-100 text-sage-700">
-                  <CalendarCheck className="h-4.5 w-4.5" />
+                  <CalendarCheck className="h-4 w-4" />
                 </span>
                 <div>
                   <p className="text-xs font-medium">Google Calendar</p>

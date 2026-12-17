@@ -368,7 +368,7 @@ export default function PublicBooking() {
             <Card className="p-5 sm:p-7">
               <h2 className="text-2xl text-ink sm:text-3xl">Reserva tu hora</h2>
               <p className="mt-1.5 text-sm text-ink-soft">
-                Horarios en hora de Chile (zona {TIME_ZONE}). Los cupos disponibles se actualizan en tiempo real.
+                Horarios en hora de Chile (zona {TIME_ZONE}). Los cupos se descuentan al confirmar tu reserva.
               </p>
 
               {errors.length > 0 && (

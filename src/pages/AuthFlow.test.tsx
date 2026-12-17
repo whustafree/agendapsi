@@ -108,6 +108,40 @@ describe('registro y onboarding', () => {
     expect(availability.length).toBeGreaterThan(0);
   });
 
+  it('no publica el perfil como onboarded si falla la creación de servicios', async () => {
+    const user = userEvent.setup();
+    const base = makeSource();
+    const failing = new Proxy(base, {
+      get(target, prop, receiver) {
+        if (prop === 'createService') {
+          return async () => {
+            throw new Error('Fallo simulado al crear servicio');
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as DataSource;
+    renderAt('/register', failing);
+
+    await user.type(await screen.findByLabelText(/nombre completo/i), 'Dra. Falla Prueba');
+    await user.type(screen.getByLabelText(/correo/i), 'falla@example.com');
+    await user.type(screen.getByLabelText(/contraseña/i), 'secreta123');
+    await user.click(screen.getByRole('button', { name: /crear cuenta/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /perfil profesional/i })).toBeInTheDocument());
+    await user.type(screen.getByLabelText(/especialidad/i), 'Psicóloga');
+    await user.click(screen.getByRole('button', { name: /continuar/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /^servicios$/i })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /continuar/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /disponibilidad/i })).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /crear mi agenda/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/fallo simulado/i);
+    const session = await base.auth.getSession();
+    const profile = await base.getProfile(session!.userId);
+    expect(profile?.onboarded).toBe(false);
+  });
+
   it('rechaza un slug reservado durante el onboarding', async () => {
     const user = userEvent.setup();
     const source = makeSource();
