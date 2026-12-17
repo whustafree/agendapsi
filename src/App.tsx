@@ -16,6 +16,10 @@ import Services from './pages/app/Services';
 import Availability from './pages/app/Availability';
 import CalendarSettings from './pages/app/CalendarSettings';
 import Subscription from './pages/app/Subscription';
+import AdminLayout from './pages/admin/AdminLayout';
+import Profiles from './pages/admin/Profiles';
+import Payments from './pages/admin/Payments';
+import Settings from './pages/admin/Settings';
 
 function ProtectedRoute({
   role,
@@ -35,17 +39,6 @@ function ProtectedRoute({
     if (!profile.onboarded) return <Navigate to="/onboarding" replace />;
   }
   return <>{children}</>;
-}
-
-function AdminPlaceholder() {
-  const { signOut } = useApp();
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-8 text-center">
-      <h1 className="text-4xl">Administración</h1>
-      <p className="text-ink-soft">Panel de suscripciones de AgendaPsi.</p>
-      <button type="button" onClick={() => void signOut()} className="text-sm text-sage-700 underline">Cerrar sesión</button>
-    </div>
-  );
 }
 
 function NotFound() {
@@ -92,10 +85,14 @@ export function AppRoutes() {
         path="/admin"
         element={
           <ProtectedRoute role="admin">
-            <AdminPlaceholder />
+            <AdminLayout />
           </ProtectedRoute>
         }
-      />
+      >
+        <Route index element={<Profiles />} />
+        <Route path="pagos" element={<Payments />} />
+        <Route path="ajustes" element={<Settings />} />
+      </Route>
       <Route path="/cancelar/:token" element={<CancelAppointment />} />
       <Route path="/:slug" element={<PublicBooking />} />
       <Route path="*" element={<NotFound />} />
