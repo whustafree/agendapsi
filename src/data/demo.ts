@@ -163,9 +163,6 @@ export function seedState(now: Date): DemoState {
     start: '09:00',
     end: '13:00',
   }));
-  for (const wd of [2, 4]) {
-    availability.push({ id: `rule-${wd}-pm`, profileId: psyId, weekday: wd, start: '15:00', end: '19:00' });
-  }
 
   const appt1Start = nextWeekdayIso(now, 2, '10:00');
   const appt2Start = nextWeekdayIso(now, 4, '11:00');

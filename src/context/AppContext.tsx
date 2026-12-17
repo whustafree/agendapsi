@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getDataSource } from '../data';
 import type { DataSource, Profile, Session, SignUpInput } from '../data/types';

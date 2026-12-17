@@ -4,7 +4,7 @@ import { CalendarDays, CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { Alert, Button, Card, Logo, Spinner } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import type { Appointment } from '../data/types';
-import { formatDateTime, formatTime } from '../lib/format';
+import { formatDateTime } from '../lib/format';
 
 export default function CancelAppointment() {
   const { token } = useParams();
@@ -102,7 +102,7 @@ export default function CancelAppointment() {
               <div className="mt-3 flex items-start justify-between gap-4">
                 <span className="text-ink-mute">Fecha y hora</span>
                 <span className="text-right font-medium text-ink">
-                  {formatDateTime(appointment.startsAt)} ({formatTime(appointment.startsAt)} h)
+                  {formatDateTime(appointment.startsAt)}
                 </span>
               </div>
               <div className="mt-3 flex items-start justify-between gap-4">

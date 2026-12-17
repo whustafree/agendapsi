@@ -163,7 +163,7 @@ export default function Agenda() {
                         {appt.serviceName} · {appt.durationMin} min · {formatCLP(appt.priceClp)}
                       </p>
                       <p className="mt-1 flex items-center gap-1.5 text-sm text-ink-mute">
-                        <CalendarClock className="h-3.5 w-3.5" /> {formatDateTime(appt.startsAt)} ({formatTime(appt.startsAt)} h)
+                        <CalendarClock className="h-3.5 w-3.5" /> {formatDateTime(appt.startsAt)}
                       </p>
                       <p className="mt-1 text-xs text-ink-mute">
                         {appt.patientEmail}

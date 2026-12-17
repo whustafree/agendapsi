@@ -35,12 +35,12 @@ export default function Landing() {
             </a>
           </nav>
           <div className="flex items-center gap-2 sm:gap-3">
-            <Link to="/login" className="rounded-full px-3 py-2 text-sm font-medium text-ink-soft hover:text-ink">
+            <Link to="/login" className="whitespace-nowrap rounded-full px-2 py-2 text-sm font-medium text-ink-soft hover:text-ink sm:px-3">
               Ingresar
             </Link>
             <Link
               to="/register"
-              className="inline-flex items-center gap-2 rounded-full bg-sage-700 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-sage-800"
+              className="inline-flex items-center gap-2 whitespace-nowrap rounded-full bg-sage-700 px-3 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-sage-800 sm:px-4 sm:py-2.5 sm:text-sm"
             >
               Crear mi agenda
             </Link>
