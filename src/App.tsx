@@ -9,6 +9,13 @@ import Onboarding from './pages/Onboarding';
 import Legal from './pages/Legal';
 import PublicBooking from './pages/PublicBooking';
 import CancelAppointment from './pages/CancelAppointment';
+import AppLayout from './pages/app/AppLayout';
+import Dashboard from './pages/app/Dashboard';
+import Agenda from './pages/app/Agenda';
+import Services from './pages/app/Services';
+import Availability from './pages/app/Availability';
+import CalendarSettings from './pages/app/CalendarSettings';
+import Subscription from './pages/app/Subscription';
 
 function ProtectedRoute({
   role,
@@ -28,18 +35,6 @@ function ProtectedRoute({
     if (!profile.onboarded) return <Navigate to="/onboarding" replace />;
   }
   return <>{children}</>;
-}
-
-function DashboardPlaceholder() {
-  const { profile, signOut } = useApp();
-  const names = (profile?.fullName ?? '').split(' ').slice(0, 2).join(' ');
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-8 text-center">
-      <h1 className="text-4xl">Hola, {names}</h1>
-      <p className="text-ink-soft">Tu panel estará disponible en la próxima etapa.</p>
-      <button type="button" onClick={() => void signOut()} className="text-sm text-sage-700 underline">Cerrar sesión</button>
-    </div>
-  );
 }
 
 function AdminPlaceholder() {
@@ -82,10 +77,17 @@ export function AppRoutes() {
         path="/app"
         element={
           <ProtectedRoute role="psychologist" requireOnboarded>
-            <DashboardPlaceholder />
+            <AppLayout />
           </ProtectedRoute>
         }
-      />
+      >
+        <Route index element={<Dashboard />} />
+        <Route path="agenda" element={<Agenda />} />
+        <Route path="servicios" element={<Services />} />
+        <Route path="horarios" element={<Availability />} />
+        <Route path="calendario" element={<CalendarSettings />} />
+        <Route path="suscripcion" element={<Subscription />} />
+      </Route>
       <Route
         path="/admin"
         element={
